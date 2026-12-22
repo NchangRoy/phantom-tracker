@@ -1,0 +1,46 @@
+Host-matching trace-cmd build
+=============================
+
+This contributor tool builds trace-cmd on the host, pinned to the same
+Debian 12 package version the test/dynamic_dop/experimentation guests
+install. The host OS (Grid5000's Debian Trixie image) ships a newer
+trace-cmd (3.3.x) than the Debian 12 guests (3.1.6), and the two aren't
+wire-compatible for multi-agent recording: running `trace-cmd record -A
+@cid:port ... -A @cid:port ... -o file` with the newer host binary fails
+with "-o incompatible with agent recording", since 3.3.x redesigned
+multi-host tracing around a new `trace-cmd attach` step instead.
+
+Building against the guests' own Debian 12 base sidesteps the skew
+entirely, rather than adopting the newer attach-based workflow or
+downgrading the host's system package.
+
+
+Build on the host
+------------------
+
+    docker build --platform linux/amd64 -t phantom-trace-cmd:debian12 dev-tools/trace-cmd
+
+    TRACE_CMD_BUILD="$HOME/src/build/trace-cmd-host"
+    mkdir -p "$TRACE_CMD_BUILD"
+    docker run --rm --platform linux/amd64 \
+        --user "$(id -u):$(id -g)" \
+        --mount "type=bind,src=$TRACE_CMD_BUILD,dst=/build" \
+        phantom-trace-cmd:debian12
+
+release/ contains the trace-cmd binary, its three project-specific shared
+libs (libtraceevent.so.1, libtracefs.so.1, libzstd.so.1 — not libc/ld-linux,
+which glibc guarantees forward compatibility for), SHA256SUMS, and version/
+package records.
+
+
+Use on the host
+----------------
+
+Only the host side needs this: the guests already install trace-cmd from
+their own Debian 12 repo, which is the exact version this was built
+against. Run the extracted binary with its bundled libs ahead of the
+host's own (newer, mismatched) system trace-cmd:
+
+    TRACE_CMD_RELEASE="$TRACE_CMD_BUILD/release"
+    LD_LIBRARY_PATH="$TRACE_CMD_RELEASE:${LD_LIBRARY_PATH:-}" \
+        "$TRACE_CMD_RELEASE/trace-cmd" record ...

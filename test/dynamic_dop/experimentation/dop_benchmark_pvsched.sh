@@ -1,29 +1,24 @@
 #!/bin/bash
 set -u
 
-# ~/libgomp-releases and ~/NPB3.4.3 are built under /root by
-# run_dop_decision.sh (which also self-elevates), so this needs the same HOME
 if [[ $EUID -ne 0 ]]; then
-    exec sudo bash "$0" "$@"
+    # plain `sudo` resets the environment (dropping RUNS/SKIP_INTERNAL_TRACE
+    # from run_trace_*.sh's invocation) — preserve only those two, since
+    # GUEST_LIBGOMP below still needs sudo's normal $HOME reset to /root
+    exec sudo --preserve-env=RUNS,SKIP_INTERNAL_TRACE bash "$0" "$@"
 fi
 
-exec > >(tee "$HOME/dop_benchmark.log") 2>&1
+exec > >(tee "$HOME/dop_benchmark_pvsched.log") 2>&1
 
 # ============================================================
 # 0. NAS PARALLEL BENCHMARK
-#
-# duplicated from test/experimentation/default.sh/pvsched.sh/barrier_sync.sh
-# (same NPB version/paths) rather than depending on run_dop_decision.sh
-# having built it first, so this script is runnable standalone like those
-# siblings — the "already built, skip" check below makes re-running either
-# one cheap either way.
 # ============================================================
 
 NPB_VERSION="NPB3.4.3"
 NPB_ARCHIVE="${NPB_VERSION}.tar.gz"
 NPB_URL="https://www.nas.nasa.gov/assets/npb/${NPB_ARCHIVE}"
 
-NPB_ROOT="$HOME/$NPB_VERSION"
+NPB_ROOT="/home/debian/$NPB_VERSION"
 NPB_DIR="$NPB_ROOT/NPB3.4-OMP"
 
 GUEST_LIBGOMP="$HOME/libgomp-releases/dev-1"
@@ -32,19 +27,26 @@ echo "========================================"
 echo " NAS Parallel Benchmarks Setup"
 echo "========================================"
 
-cd "$HOME" || exit 1
+cd /home/debian || exit 1
 
 if [ ! -d "$NPB_ROOT" ]; then
     echo
-    echo "NPB $NPB_VERSION not found. Downloading..."
+    echo "NPB $NPB_VERSION not found."
 
-    if command -v wget >/dev/null 2>&1; then
-        wget -O "$NPB_ARCHIVE" "$NPB_URL"
-    elif command -v curl >/dev/null 2>&1; then
-        curl -L -o "$NPB_ARCHIVE" "$NPB_URL"
+    if [ -f "/mnt/hostshare/npb/$NPB_ARCHIVE" ]; then
+        echo "Copying $NPB_ARCHIVE from the host share..."
+        cp /mnt/hostshare/npb/"$NPB_ARCHIVE" "$NPB_ARCHIVE"
     else
-        echo "ERROR: wget or curl is required." >&2
-        exit 1
+        echo "Not found on the share, downloading..."
+        USER_AGENT="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        if command -v wget >/dev/null 2>&1; then
+            wget --no-check-certificate --user-agent="$USER_AGENT" --tries=3 -O "$NPB_ARCHIVE" "$NPB_URL"
+        elif command -v curl >/dev/null 2>&1; then
+            curl -Lk --retry 3 -A "$USER_AGENT" -o "$NPB_ARCHIVE" "$NPB_URL"
+        else
+            echo "ERROR: wget or curl is required." >&2
+            exit 1
+        fi
     fi
 
     tar -xzf "$NPB_ARCHIVE" || { echo "ERROR: failed to extract $NPB_ARCHIVE" >&2; exit 1; }
@@ -104,7 +106,7 @@ fi
 # 3. BENCHMARK SETTINGS
 # ============================================================
 
-RUNS=10
+RUNS="${RUNS:-10}"
 LOG_DIR="benchmark_logs"
 mkdir -p "$LOG_DIR"
 
