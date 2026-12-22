@@ -115,6 +115,16 @@ struct host_registry {
 	struct device *dev;
 	dev_t devt;
 	atomic_t next_vm_id;
+	/*
+	 * Which registered VM the g2h/h2g kfuncs below talk to. Zero-
+	 * initialized alongside the rest of this static struct, so it starts
+	 * out pointing at devices[1] — the same backend the first-ever
+	 * registration would have hardcoded — and is updated on every
+	 * subsequent host_register_vm() call. Without this, re-registering a
+	 * VM (e.g. restarting testvm without reloading this module) leaves
+	 * the kfuncs talking to the first, now-dead backend forever.
+	 */
+	atomic_t latest_vm_id;
 	struct host_ivshmem_backend *devices[MAX_NB_DEVICES];
 };
 
@@ -194,15 +204,19 @@ PVSCHED_KFUNC_DEFS_START();
 PVSCHED_KFUNC int bpf_host_ivshmem_h2g_write(u32 index,
 					     const struct hg_message *hg_msg)
 {
-	/* For now, target only the first registered VM's backend (minor 1). */
-	return host_ivshmem_h2g_write_msg(registry.devices[1], index, hg_msg);
+	/* Target whichever VM most recently registered, not a fixed slot. */
+	return host_ivshmem_h2g_write_msg(
+		registry.devices[atomic_read(&registry.latest_vm_id) + 1],
+		index, hg_msg);
 }
 
 PVSCHED_KFUNC int bpf_host_ivshmem_g2h_read(u32 index,
 					      struct gh_message *msg)
 {
-	/* For now, target only the first registered VM's backend (minor 1). */
-	return host_ivshmem_g2h_read(registry.devices[1], index, msg);
+	/* Target whichever VM most recently registered, not a fixed slot. */
+	return host_ivshmem_g2h_read(
+		registry.devices[atomic_read(&registry.latest_vm_id) + 1],
+		index, msg);
 }
 
 PVSCHED_KFUNC_DEFS_END();
@@ -337,6 +351,7 @@ static int host_register_vm(struct vm_reg_req *req)
 	}
 
 	registry.devices[vm_id + 1] = new_backend;
+	atomic_set(&registry.latest_vm_id, vm_id);
 	req->vm_id = vm_id;
 	req->size = new_backend->size;
 	return 0;
