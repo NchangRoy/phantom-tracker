@@ -72,6 +72,19 @@ echo "Connecting to vm socket $VM_SOCKET"
 sudo "$PVSCHED_EBPF_HOST/bin/create_maps.loader"
 # Optional: give loader time to initialize maps and attach probes
 sleep 1
+# Start global_running_tracker before timer.loader: timer.bpf.c consumes
+# its idle average, so it needs to already be publishing one.
+# Kill any previously running tracker to avoid two instances racing on the same maps
+sudo pkill -f global_running_tracker.loader || true
+sleep 0.5
+TRACKER_BIN="$PVSCHED_EBPF_HOST/bin/global_running_tracker.loader"
+sudo "$TRACKER_BIN" &
+tracker_pid=$!
+sleep 1
+if ! sudo kill -0 "$tracker_pid" 2>/dev/null; then
+    echo "error: global_running_tracker.loader failed to stay running" >&2
+    exit 1
+fi
 # Start the ebpf timer in the background
 # This is expected to:
 #   - load a timer program for periodically calculating the phantom average

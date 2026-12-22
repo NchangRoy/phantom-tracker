@@ -168,6 +168,7 @@ if [[ "$ARG_TYPE" == "target" ]]; then
         fi
 
         echo "Stopping background VM monitoring loaders..."
+        sudo pkill -f global_running_tracker.loader || true
         sudo pkill -f timer.loader || true
         sudo pkill -f h2g_msg_timer_loader || true
     }
