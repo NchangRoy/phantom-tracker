@@ -328,7 +328,7 @@ static int guest_ivshmem_register_kfuncs(void)
 {
 	return register_btf_kfunc_id_set(
 		BPF_PROG_TYPE_TRACING,
-		&bpf_guest_icoresvshmem_kfunc_id_set);
+		&bpf_guest_ivshmem_kfunc_id_set);
 }
 
 /*
