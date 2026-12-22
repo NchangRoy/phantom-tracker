@@ -23,6 +23,5 @@ for lib in libtraceevent.so.1 libtracefs.so.1 libzstd.so.1; do
 done
 
 dpkg-query -W > release/build-packages.txt
-release/trace-cmd --version | tee release/version.txt
 (cd release && sha256sum trace-cmd libtraceevent.so.1 libtracefs.so.1 libzstd.so.1 > SHA256SUMS)
 echo 'Completed release: /build/release'
