@@ -26,10 +26,17 @@ STRESS_DIST="${STRESS_DIST:-random3}"
 STRESS_SEED="${STRESS_SEED:-1234567890123456789}"
 
 # STRESS_TYPE=workload (default): seeded --workload stressor.
-# STRESS_TYPE=cpu: plain --cpu busy-loop, no seed needed.
-# STRESS_CPU_WORKERS only applies to cpu; empty = nproc.
+# STRESS_TYPE=cpu: plain --cpu busy-loop, no seed needed, supports
+# oscillation below. STRESS_CPU_WORKERS only applies to cpu; empty = nproc.
 STRESS_TYPE="${STRESS_TYPE:-workload}"
 STRESS_CPU_WORKERS="${STRESS_CPU_WORKERS:-}"
+
+# STRESS_TYPE=cpu only: oscillate between full load and paused
+# (STRESS_OSC_HIGH/LOW seconds) so dop's response to changing contention is
+# visible. Set either to 0 to disable. Not applied to workload type —
+# SIGSTOP mid-quantum breaks its --workload-slice-us/quanta-us timing model.
+STRESS_OSC_HIGH="${STRESS_OSC_HIGH:-10}"
+STRESS_OSC_LOW="${STRESS_OSC_LOW:-10}"
 
 # /tmp has far more room than the host's root partition for trace-cmd's
 # per-cpu temp files
@@ -52,9 +59,15 @@ NOISY_SSH_CMD=(ssh -p "$NOISY_SSH_PORT" "${SSH_OPTS[@]}" debian@localhost)
 # finalization twice (EXIT always fires once more after INT/TERM).
 TRACE_PID=""
 BENCH_PID=""
+OSC_PID=""
 FINALIZED=0
 cleanup() {
     echo "[+] Cleaning up..."
+    if [[ -n "$OSC_PID" ]] && kill -0 "$OSC_PID" 2>/dev/null; then
+        kill "$OSC_PID" 2>/dev/null
+    fi
+    # resume in case paused (mid STRESS_OSC_LOW) — a stopped process won't exit on SIGTERM
+    "${NOISY_SSH_CMD[@]}" "sudo pkill -CONT stress-ng" 2>/dev/null
     "${NOISY_SSH_CMD[@]}" "sudo pkill -f stress-ng" 2>/dev/null
 
     if (( FINALIZED )); then
@@ -161,6 +174,24 @@ fi
 if [[ "$STRESS_TYPE" == "cpu" ]]; then
     "${NOISY_SSH_CMD[@]}" "sudo systemd-run --unit=stress-ng --slice=system.slice --collect \
         /usr/local/bin/stress-ng --cpu ${STRESS_CPU_WORKERS:-\$(nproc)} --cpu-load 100"
+
+    if (( STRESS_OSC_HIGH > 0 && STRESS_OSC_LOW > 0 )); then
+        echo "[+] oscillating noise: ${STRESS_OSC_HIGH}s high / ${STRESS_OSC_LOW}s low..."
+        # one-shot ssh calls, not a standing remote loop — avoids pkill -f
+        # self-matching its own cmdline and self-freezing on SIGSTOP.
+        # Matching by process name (no -f) sidesteps this entirely.
+        (
+            # pause immediately — stress-ng launched at full load above
+            "${NOISY_SSH_CMD[@]}" "sudo pkill -STOP stress-ng" 2>/dev/null
+            while true; do
+                sleep "$STRESS_OSC_LOW"
+                "${NOISY_SSH_CMD[@]}" "sudo pkill -CONT stress-ng" 2>/dev/null
+                sleep "$STRESS_OSC_HIGH"
+                "${NOISY_SSH_CMD[@]}" "sudo pkill -STOP stress-ng" 2>/dev/null
+            done
+        ) &
+        OSC_PID=$!
+    fi
 else
     "${NOISY_SSH_CMD[@]}" "sudo systemd-run --unit=stress-ng --slice=system.slice --collect \
         /usr/local/bin/stress-ng --workload 1 --workload-threads \$(nproc) \
